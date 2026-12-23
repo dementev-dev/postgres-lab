@@ -132,62 +132,38 @@ GROUP BY u.signup_date
 ORDER BY cohort_date ASC;
 
 -- TASK 02-07
-WITH cohort_totals AS (
+WITH invoice_diff AS (
     SELECT
         c.cohort_month,
-        COUNT(DISTINCT c.customer_id) AS cohort_users,
-        COALESCE(
-            SUM(i.amount) FILTER (
-                WHERE i.is_paid
-                  AND (
-                      EXTRACT(YEAR FROM age(
-                          i.paid_month::TIMESTAMP,
-                          c.cohort_month::TIMESTAMP
-                      )) * 12
-                      + EXTRACT(MONTH FROM age(
-                          i.paid_month::TIMESTAMP,
-                          c.cohort_month::TIMESTAMP
-                      ))
-                  ) = 0
-            ),
-            0
-        ) AS rev_m0,
-        COALESCE(
-            SUM(i.amount) FILTER (
-                WHERE i.is_paid
-                  AND (
-                      EXTRACT(YEAR FROM age(
-                          i.paid_month::TIMESTAMP,
-                          c.cohort_month::TIMESTAMP
-                      )) * 12
-                      + EXTRACT(MONTH FROM age(
-                          i.paid_month::TIMESTAMP,
-                          c.cohort_month::TIMESTAMP
-                      ))
-                  ) BETWEEN 0 AND 1
-            ),
-            0
-        ) AS rev_m1,
-        COALESCE(
-            SUM(i.amount) FILTER (
-                WHERE i.is_paid
-                  AND (
-                      EXTRACT(YEAR FROM age(
-                          i.paid_month::TIMESTAMP,
-                          c.cohort_month::TIMESTAMP
-                      )) * 12
-                      + EXTRACT(MONTH FROM age(
-                          i.paid_month::TIMESTAMP,
-                          c.cohort_month::TIMESTAMP
-                      ))
-                  ) BETWEEN 0 AND 2
-            ),
-            0
-        ) AS rev_m2
+        c.customer_id,
+        i.amount,
+        i.is_paid,
+        (
+            (EXTRACT(YEAR FROM i.paid_month)::INT * 12 + EXTRACT(MONTH FROM i.paid_month)::INT)
+            - (EXTRACT(YEAR FROM c.cohort_month)::INT * 12 + EXTRACT(MONTH FROM c.cohort_month)::INT)
+        ) AS month_offset
     FROM customer_cohorts AS c
     LEFT JOIN subscription_invoices AS i
         ON i.customer_id = c.customer_id
-    GROUP BY c.cohort_month
+),
+cohort_totals AS (
+    SELECT
+        cohort_month,
+        COUNT(DISTINCT customer_id) AS cohort_users,
+        COALESCE(
+            SUM(amount) FILTER (WHERE is_paid AND month_offset = 0),
+            0
+        ) AS rev_m0,
+        COALESCE(
+            SUM(amount) FILTER (WHERE is_paid AND month_offset BETWEEN 0 AND 1),
+            0
+        ) AS rev_m1,
+        COALESCE(
+            SUM(amount) FILTER (WHERE is_paid AND month_offset BETWEEN 0 AND 2),
+            0
+        ) AS rev_m2
+    FROM invoice_diff
+    GROUP BY cohort_month
 )
 SELECT
     cohort_month,
@@ -255,21 +231,24 @@ SELECT
     COUNT(*) FILTER (
         WHERE order_status = 'delivered' AND actual_min - promised_min > 15
     ) AS severe_late_cnt,
-    ROUND(
+    COALESCE(
         SUM(
-            CASE
-                WHEN order_status = 'cancelled_store'
-                    THEN 0.25 * basket_amount
-                WHEN order_status = 'delivered'
-                     AND actual_min - promised_min > 15
-                    THEN 0.25 * basket_amount
-                WHEN order_status = 'delivered'
-                     AND actual_min - promised_min BETWEEN 1 AND 15
-                    THEN 0.10 * basket_amount
-                ELSE 0.00
-            END
-        )::NUMERIC,
-        2
+            ROUND(
+                (CASE
+                    WHEN order_status = 'cancelled_store'
+                        THEN 0.25 * basket_amount
+                    WHEN order_status = 'delivered'
+                         AND actual_min - promised_min > 15
+                        THEN 0.25 * basket_amount
+                    WHEN order_status = 'delivered'
+                         AND actual_min - promised_min BETWEEN 1 AND 15
+                        THEN 0.10 * basket_amount
+                    ELSE 0.00
+                END)::NUMERIC,
+                2
+            )
+        ),
+        0.00
     ) AS compensation_sum
 FROM express_deliveries
 WHERE order_status <> 'cancelled_client'

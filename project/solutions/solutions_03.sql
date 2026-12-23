@@ -105,7 +105,10 @@ SELECT
     query_id,
     user_name,
     peak_mem_mb,
-    ROUND(100.0 * peak_mem_mb / pool_max_mem, 1) AS pct_of_pool_max
+    ROUND(
+        100.0 * peak_mem_mb / NULLIF(pool_max_mem, 0),
+        1
+    ) AS pct_of_pool_max
 FROM ranked_queries
 WHERE rank_in_pool <= 2
 ORDER BY pool_name, rank_in_pool;
@@ -144,26 +147,25 @@ WITH ranked_deals AS (
     SELECT
         client_id,
         deal_id,
-        amount,
-        ROW_NUMBER() OVER (
+        amount AS second_tier_amount,
+        DENSE_RANK() OVER (
             PARTITION BY client_id
-            ORDER BY amount DESC, closed_date DESC, deal_id ASC
-        ) AS rn,
-        FIRST_VALUE(amount) OVER (
+            ORDER BY amount DESC
+        ) AS amount_tier,
+        MAX(amount) OVER (
             PARTITION BY client_id
-            ORDER BY amount DESC, closed_date DESC, deal_id ASC
         ) AS top_amount
     FROM corp_deals
 )
 SELECT
     client_id,
-    deal_id AS second_deal_id,
-    amount AS second_amount,
+    deal_id,
+    second_tier_amount,
     top_amount,
-    top_amount - amount AS gap_from_top
+    top_amount - second_tier_amount AS gap_from_top
 FROM ranked_deals
-WHERE rn = 2
-ORDER BY client_id;
+WHERE amount_tier = 2
+ORDER BY client_id ASC, deal_id ASC;
 
 -- TASK 03-07
 WITH ranked_quotes AS (
@@ -353,7 +355,8 @@ SELECT
     max_rev,
     quartile_rev,
     ROUND(
-        100.0 * quartile_rev / SUM(quartile_rev) OVER (PARTITION BY region),
+        100.0 * quartile_rev
+        / NULLIF(SUM(quartile_rev) OVER (PARTITION BY region), 0),
         1
     ) AS region_share_pct
 FROM quartile_agg
@@ -397,8 +400,8 @@ SELECT
     queue_name,
     active_jobs_cnt,
     queued_cnt,
-    job_id AS next_job_id,
-    priority AS next_job_priority
+    job_id AS watch_job_id,
+    priority AS watch_priority
 FROM active_ranked
 WHERE queue_rn = 1
 ORDER BY queue_name;

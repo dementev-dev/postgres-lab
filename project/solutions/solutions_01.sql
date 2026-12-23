@@ -68,7 +68,7 @@ ORDER BY planned_total DESC, c.channel ASC;
 WITH items_agg AS (
     SELECT
         invoice_id,
-        SUM(qty * unit_cost) AS items_total
+        SUM(qty::BIGINT * unit_cost) AS items_total
     FROM supply_items
     GROUP BY invoice_id
 ),
@@ -98,7 +98,6 @@ ORDER BY balance_due DESC, i.invoice_id ASC;
 WITH stg_dedup AS (
     SELECT DISTINCT
         rrn_code,
-        terminal_id,
         amount
     FROM stg_acquiring
 )
@@ -124,7 +123,7 @@ SELECT
     f.leg_id AS first_leg_id,
     s.leg_id AS second_leg_id,
     f.from_hub || ' -> ' || f.to_hub || ' -> ' || s.to_hub AS route,
-    (EXTRACT(EPOCH FROM (s.dep_ts - f.arr_ts)) / 60)::INT AS layover_minutes
+    TRUNC(EXTRACT(EPOCH FROM (s.dep_ts - f.arr_ts)) / 60)::INT AS layover_minutes
 FROM linehaul_legs AS f
 JOIN linehaul_legs AS s
     ON s.from_hub = f.to_hub
@@ -160,13 +159,13 @@ SELECT
     m.mart_name,
     COUNT(DISTINCT r.rule_id) AS passed_rules_cnt
 FROM dwh_marts AS m
-JOIN dq_check_runs AS c
+CROSS JOIN mandatory_total AS mt
+LEFT JOIN dq_check_runs AS c
     ON c.mart_id = m.mart_id
    AND c.run_date = DATE '2026-11-15'
    AND c.passed = TRUE
-JOIN dq_rules AS r
+LEFT JOIN dq_rules AS r
     ON r.rule_id = c.rule_id
-CROSS JOIN mandatory_total AS mt
 GROUP BY m.mart_id, m.mart_name, mt.req_cnt
 HAVING COUNT(DISTINCT r.rule_id) FILTER (WHERE r.is_mandatory = TRUE) = mt.req_cnt
 ORDER BY passed_rules_cnt DESC, m.mart_id ASC;
